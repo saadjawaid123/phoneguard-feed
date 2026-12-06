@@ -20,3 +20,7 @@ Other files:
 - `import_reports.py` (weekly) turns user reports into a pull request. Merging it is the review.
 
 Found a wrong entry? Open an issue with the website name.
+
+- `cleanup_family.py` (monthly, workflow "Family Guardian clean-up") removes Family Guardian records left
+  when both phones uninstalled PhoneGuard, unused pairing codes and never-confirmed requests. It prints
+  only counts, never an id. Run it by hand with "dry run" to only count.

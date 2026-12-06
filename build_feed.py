@@ -8,6 +8,8 @@ Output (all in this folder):
                   have the previous list download this small file instead of the whole block.bin.
   allow.bin       same format as block.bin: websites that are never called a scam (own-allow.txt)
   apps.out.json   the official apps list for App Authenticity Check (checked copy of apps.json)
+  spy.txt         known spy (stalkerware) apps for Device Check: "p <package> <brand>" and
+                  "c <certificate SHA-1> <brand>" lines, from Echap stalkerware-indicators (CC BY 4.0)
   feed.json       the note: version, sequence number, time made, SHA-256 and size of every file above
   feed.json.sig   Ed25519 signature of feed.json (base64). The app checks it with its public key.
 
@@ -18,16 +20,22 @@ Sources:
   own-block.txt                     our own reviewed list
   Phishing.Database ACTIVE domains  MIT licence
   URLhaus host file (abuse.ch)      CC0, used only when the URLHAUS_KEY secret is set
+  Echap stalkerware-indicators      CC BY 4.0 (github.com/AssoEchap/stalkerware-indicators), spy.txt only
 never-block.txt (the 10,000 most visited sites) and own-allow.txt are removed from every source, so a
 mistake in a public feed can never make the app call a famous or known-good website a scam.
 
 The signing key comes from the environment (FEED_SIGNING_KEY, base64 of the 32-byte seed).
 It is a GitHub Actions secret and is never written to disk or printed.
 """
-import base64, hashlib, json, os, struct, sys, time, urllib.request
+import base64, hashlib, json, os, re, struct, sys, time, urllib.request
 from urllib.parse import urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SPY_SRC = "https://raw.githubusercontent.com/AssoEchap/stalkerware-indicators/master/ioc.yaml"
+SPY_MIN = 100
+# A note older than this is signed again even when nothing changed, so phones never see it as too
+# old (they refuse notes older than 30 days) while a public source is quiet.
+REFRESH_SECONDS = 7 * 24 * 3600
 SOURCES = [
     # (name, url, required, secret holding an auth key or None)
     ("phishing-database", "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt", True, None),
@@ -128,6 +136,58 @@ def check_apps(data):
             assert len(c) == 64 and all(ch in "0123456789abcdef" for ch in c), "apps.json: cert " + a["pkg"]
 
 
+_PKG = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$")
+_SHA1 = re.compile(r"^[0-9A-Fa-f]{40}$")
+
+
+def parse_spy(text):
+    """Echap ioc.yaml (simple layout, no YAML library) to the spy.txt bytes. Same rules as
+    tools/build_spy_list.py in the app repo: stalkerware entries only, package ids and cert SHA-1 only."""
+    apps, cur, key = [], None, None
+    for raw in text.splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        if raw.startswith("- name:"):
+            cur = {"name": raw.split(":", 1)[1].strip().strip("'\""), "type": "", "packages": [], "certificates": []}
+            apps.append(cur)
+            key = None
+        elif cur is None:
+            continue
+        elif re.match(r"^  [a-z_]+:", raw):
+            k, v = raw.strip().split(":", 1)
+            key = k
+            if k == "type":
+                cur["type"] = v.strip()
+        elif raw.startswith("  - ") and key in ("packages", "certificates"):
+            cur[key].append(raw[4:].strip().strip("'\""))
+    lines = set()
+    for a in apps:
+        if a["type"] != "stalkerware":
+            continue
+        brand = re.sub(r"\s+", "_", a["name"])
+        lines.update("p %s %s" % (x, brand) for x in a["packages"] if _PKG.match(x))
+        lines.update("c %s %s" % (x.lower(), brand) for x in a["certificates"] if _SHA1.match(x))
+    head = [
+        "// Known spy (stalkerware) apps, from the signed PhoneGuard feed.",
+        "// Source: Echap stalkerware-indicators (github.com/AssoEchap/stalkerware-indicators), CC BY 4.0.",
+        "// Changed: only stalkerware package ids and certificate SHA-1 are kept.",
+    ]
+    return len(lines), ("\n".join(head + sorted(lines)) + "\n").encode("utf-8")
+
+
+def spy_list():
+    """The new spy.txt, or the last published one when the source fails or looks broken."""
+    try:
+        n, data = parse_spy(fetch(SPY_SRC, None))
+        if n >= SPY_MIN:
+            print("spy entries", n)
+            return data
+        print(f"spy source has only {n} entries, keeping the last list")
+    except Exception as e:
+        print(f"spy source failed: {e}, keeping the last list")
+    return read("spy.txt")
+
+
 def main():
     never = {l.strip().lower() for l in open(os.path.join(HERE, "never-block.txt")) if l.strip()}
     allow = set()
@@ -176,9 +236,11 @@ def main():
     allow_data = pack(sorted({fnv(h) for h in allow}))
     apps_data = open(os.path.join(HERE, "apps.json"), "rb").read()
     check_apps(apps_data)
+    spy_data = spy_list()
 
+    fresh = old_note and time.time() - old_note.get("made", 0) < REFRESH_SECONDS
     if (old_block == data and read("allow.bin") == allow_data and read("apps.out.json") == apps_data
-            and old_note and "allow" in old_note):
+            and read("spy.txt") == spy_data and old_note and "allow" in old_note and fresh):
         print("no change")
         return
 
@@ -192,6 +254,8 @@ def main():
         "apps": file_entry(apps_data),
         "sources": counts,
     }
+    if spy_data:
+        note["spy"] = file_entry(spy_data)
     delta = None
     if old_block and old_note:
         delta = make_delta(old_note["seq"], old_hashes, hashes)
@@ -209,6 +273,8 @@ def main():
     open(os.path.join(HERE, "block.bin"), "wb").write(data)
     open(os.path.join(HERE, "allow.bin"), "wb").write(allow_data)
     open(os.path.join(HERE, "apps.out.json"), "wb").write(apps_data)
+    if spy_data:
+        open(os.path.join(HERE, "spy.txt"), "wb").write(spy_data)
     if delta is not None:
         open(os.path.join(HERE, "delta.bin"), "wb").write(delta)
     elif os.path.exists(os.path.join(HERE, "delta.bin")):

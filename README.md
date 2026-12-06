@@ -12,6 +12,14 @@ Sources and licences: Phishing.Database (MIT), URLhaus by abuse.ch (CC0), and ou
 (`own-block.txt`). The 10,000 most visited websites (`never-block.txt`, from the Tranco list) are
 always removed, so a mistake in a source cannot flag a famous website.
 
+`spy.txt` (known spy apps for Device Check) comes from Echap stalkerware-indicators
+(github.com/AssoEchap/stalkerware-indicators), licensed CC BY 4.0
+(creativecommons.org/licenses/by/4.0). Changed: only stalkerware package ids and certificate SHA-1 are kept.
+
+A note older than 7 days is signed again even when no list changed, so phones (which refuse notes
+older than 30 days) keep accepting it while a source is quiet. Note: Phishing.Database has not
+published new data since 2 Oct 2026 (checked 6 Dec 2026).
+
 Other files:
 - `delta.bin` is the change since the previous list, so phones download a few bytes instead of 3 MB.
 - `allow.bin` is built from `own-allow.txt`: websites PhoneGuard never calls a scam.

@@ -17,4 +17,23 @@ try:
     raise SystemExit("bad cert was accepted")
 except AssertionError:
     pass
+# spy.txt: stalkerware only, package ids and SHA-1 only, in the format SpyList.load reads.
+ioc = """- name: Bad Spy
+  type: stalkerware
+  packages:
+  - com.bad.spy
+  - not a package
+  certificates:
+  - 002DD372C94E80600C7C60192CBD701A3C3B87EE
+  websites:
+  - bad.example
+- name: Some Tool
+  type: watchware
+  packages:
+  - com.some.tool
+"""
+n, data = b.parse_spy(ioc)
+lines = [l for l in data.decode().splitlines() if not l.startswith("//")]
+assert n == 2 and lines == ["c 002dd372c94e80600c7c60192cbd701a3c3b87ee Bad_Spy", "p com.bad.spy Bad_Spy"], lines
+assert b.REFRESH_SECONDS < 30 * 24 * 3600  # phones refuse notes older than 30 days
 print("build_feed tests passed")

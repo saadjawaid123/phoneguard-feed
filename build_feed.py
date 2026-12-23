@@ -38,7 +38,7 @@ SPY_MIN = 100
 REFRESH_SECONDS = 7 * 24 * 3600
 SOURCES = [
     # (name, url, required, secret holding an auth key or None)
-    ("phishing-database", "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt", True, None),
+    ("phishing-database", "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt", True, None),
     ("urlhaus", "https://urlhaus.abuse.ch/downloads/hostfile/", False, "URLHAUS_KEY"),
 ]
 MIN_TOTAL = 50_000      # fewer than this means a source broke: do not publish
@@ -85,6 +85,16 @@ def fetch(url, key=None):
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=120) as r:
         return r.read().decode("utf-8", errors="ignore")
+
+
+def fetch_parts(url, key=None):
+    """A list split into files: the manifest at url names the parts, which sit next to it.
+    Any missing part raises, so half a list is never published."""
+    names = list(dict.fromkeys(fetch(url, key).split()))  # the manifest can repeat a name
+    if not names or len(names) > 50 or not all(re.fullmatch(r"[A-Za-z0-9_-]+\.txt", n) for n in names):
+        raise ValueError("unexpected manifest")
+    base = url.rsplit("/", 1)[0] + "/"
+    return "\n".join(fetch(base + n, key) for n in names)
 
 
 def pack(hashes):
@@ -213,7 +223,7 @@ def main():
             print(f"source {name} skipped: no {secret} set")
             continue
         try:
-            add_all(name, fetch(url, key))
+            add_all(name, (fetch_parts if url.endswith(".manifest.txt") else fetch)(url, key))
         except Exception as e:  # one broken source must not stop the others
             print(f"source {name} failed: {e}")
             if required:

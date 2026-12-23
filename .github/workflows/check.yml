@@ -1,0 +1,26 @@
+name: Check
+
+# Runs on every pull request: the tests, then a full build from the live sources with a throwaway key.
+# It has no secrets and publishes nothing.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography==44.0.0
+      - name: Test the builder
+        run: python3 test_build_feed.py && python3 test_cleanup_family.py
+      - name: Dry run with a throwaway key
+        run: |
+          export FEED_SIGNING_KEY=$(python3 -c "import base64,os;print(base64.b64encode(os.urandom(32)).decode())")
+          python3 build_feed.py
+          cat feed.json

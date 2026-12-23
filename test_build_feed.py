@@ -36,4 +36,19 @@ n, data = b.parse_spy(ioc)
 lines = [l for l in data.decode().splitlines() if not l.startswith("//")]
 assert n == 2 and lines == ["c 002dd372c94e80600c7c60192cbd701a3c3b87ee Bad_Spy", "p com.bad.spy Bad_Spy"], lines
 assert b.REFRESH_SECONDS < 30 * 24 * 3600  # phones refuse notes older than 30 days
+# Phishing.Database is split into parts named by a manifest (since 21 Dec 2026). The manifest can repeat a name.
+web = {"https://x.example/d/m.txt": "a1.txt\na1.txt\na2.txt\n", "https://x.example/d/a1.txt": "one.example",
+       "https://x.example/d/a2.txt": "two.example\n"}
+real_fetch, b.fetch = b.fetch, lambda url, key=None: web[url]
+assert list(b.lines_of(b.fetch_parts("https://x.example/d/m.txt"))) == ["one.example", "two.example"]
+del web["https://x.example/d/a2.txt"]  # a missing part must fail, never publish half a list
+for bad in (None, "", "../a1.txt\n", "https://evil.example/a1.txt\n"):
+    if bad is not None:
+        web["https://x.example/d/m.txt"] = bad
+    try:
+        b.fetch_parts("https://x.example/d/m.txt")
+    except (KeyError, ValueError):
+        continue
+    raise SystemExit("bad manifest was accepted: %r" % bad)
+b.fetch = real_fetch
 print("build_feed tests passed")

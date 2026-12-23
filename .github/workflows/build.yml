@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["own-block.txt", "own-allow.txt", "apps.json", "never-block.txt", "build_feed.py"]
+    paths: ["own-block.txt", "own-allow.txt", "apps.json", "never-block.txt", "popular.bin", "psl.txt", "genuine-hosts.txt", "build_feed.py"]
 
 permissions:
   contents: write

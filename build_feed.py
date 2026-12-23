@@ -19,10 +19,22 @@ checks that block.bin rebuilt from delta.bin has exactly the SHA-256 the note na
 Sources:
   own-block.txt                     our own reviewed list
   Phishing.Database ACTIVE domains  MIT licence
+  Destroylist "Primary Live"        MIT licence (github.com/phishdestroy/destroylist). Only their own reviewed
+                                    list. NEVER their "community" list: it copies OpenPhish (non-commercial)
+                                    and GPL lists.
   URLhaus host file (abuse.ch)      CC0, used only when the URLHAUS_KEY secret is set
   Echap stalkerware-indicators      CC BY 4.0 (github.com/AssoEchap/stalkerware-indicators), spy.txt only
-never-block.txt (the 10,000 most visited sites) and own-allow.txt are removed from every source, so a
-mistake in a public feed can never make the app call a famous or known-good website a scam.
+Quality gate. A website on this list is the only proof the app needs to say "Dangerous", so a wrong entry is
+worse than a missing one. Removed from every source:
+  never-block.txt    the 10,000 most visited websites
+  own-allow.txt      websites we checked ourselves
+  popular.bin        the 1,000,000 most visited websites (make_popular.py)
+  psl.txt            shared endings such as s3.amazonaws.com, where one bad page is not the whole service
+  genuine-hosts.txt  fingerprints of every website in the app's genuine test messages (made by
+                     tools/genuine_hosts.py in the app repository)
+Nothing is signed, and the last good list stays live, when a source is empty, is not a list of websites, loses more
+than 30 percent or grows more than 50 percent since the last list, or names too many genuine or popular
+websites at once.
 
 The signing key comes from the environment (FEED_SIGNING_KEY, base64 of the 32-byte seed).
 It is a GitHub Actions secret and is never written to disk or printed.
@@ -39,11 +51,19 @@ REFRESH_SECONDS = 7 * 24 * 3600
 SOURCES = [
     # (name, url, required, secret holding an auth key or None)
     ("phishing-database", "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt", True, None),
+    ("destroylist", "https://raw.githubusercontent.com/phishdestroy/destroylist/main/dns/active_domains.txt", True, None),
     ("urlhaus", "https://urlhaus.abuse.ch/downloads/hostfile/", False, "URLHAUS_KEY"),
 ]
 MIN_TOTAL = 50_000      # fewer than this means a source broke: do not publish
 MAX_TOTAL = 2_500_000   # keeps block.bin under the app's 24 MB limit
-MAX_SHRINK = 0.5        # refuse a list less than half the size of the last one
+MIN_KEEP = 0.7          # refuse a list, or one source, that lost more than 30 percent since the last one
+MAX_GROW = 1.5          # refuse one source that grew more than 50 percent since the last one
+MIN_SOURCE = {"phishing-database": 100_000, "destroylist": 50_000}  # fewer websites means the source broke
+MIN_VALID = 0.95        # at least this share of a source's lines must be website names
+MAX_GENUINE = 10        # one source naming more genuine test websites than this is a bad list
+MAX_POPULAR = 0.02      # so is one where more than 2 percent are popular websites
+MIN_POPULAR = 900_000
+MIN_GENUINE = 300
 MAX_ALLOW = 200_000
 MASK = (1 << 64) - 1
 
@@ -57,11 +77,19 @@ def fnv(s):
     return h - (1 << 64) if h >= (1 << 63) else h
 
 
+def short(host):
+    """The first 5 bytes of the fingerprint, as stored in popular.bin."""
+    return struct.pack(">q", fnv(host))[:5]
+
+
+_HOST = re.compile(r"([a-z0-9_-]+\.)+[a-z][a-z0-9-]+|\d{1,3}(\.\d{1,3}){3}")
+
+
 def clean(host):
     host = host.strip().lower().strip(".")
     if host.startswith("www."):
         host = host[4:]
-    if not host or "." not in host or " " in host or "/" in host or len(host) > 253:
+    if len(host) > 253 or not _HOST.fullmatch(host):
         return None
     return host
 
@@ -95,6 +123,89 @@ def fetch_parts(url, key=None):
         raise ValueError("unexpected manifest")
     base = url.rsplit("/", 1)[0] + "/"
     return "\n".join(fetch(base + n, key) for n in names)
+
+
+class BadList(Exception):
+    """A source or the finished list failed the quality gate. Nothing is published."""
+
+
+class Gate:
+    """Everything that must never be on the scam list."""
+
+    def __init__(self, never, allow, popular, suffixes, genuine):
+        self.never, self.allow, self.popular = never, allow, popular
+        self.suffixes, self.genuine = suffixes, genuine
+
+    @staticmethod
+    def load(allow):
+        never = {l.strip().lower() for l in open(os.path.join(HERE, "never-block.txt")) if l.strip()}
+        raw = open(os.path.join(HERE, "popular.bin"), "rb").read()
+        popular = {raw[i:i + 5] for i in range(0, len(raw), 5)}
+        suffixes = {l.strip() for l in open(os.path.join(HERE, "psl.txt"), encoding="utf-8")
+                    if l.strip() and l[0] not in "/*!"}
+        genuine = {int(l, 16) - (1 << 64 if int(l, 16) >> 63 else 0)
+                   for l in open(os.path.join(HERE, "genuine-hosts.txt")) if l.strip() and l[0] != "#"}
+        # An empty safety file would switch the gate off without anyone noticing.
+        if len(popular) < MIN_POPULAR or len(suffixes) < 5000 or len(genuine) < MIN_GENUINE or len(never) < 9000:
+            raise BadList(f"a safety file is broken: popular {len(popular)}, suffixes {len(suffixes)}, "
+                          f"genuine {len(genuine)}, never {len(never)}")
+        return Gate(never, allow, popular, suffixes, genuine)
+
+    def why_not(self, h):
+        """The reason this website must stay off the list, or None."""
+        if h in self.allow:
+            return "allow"
+        if fnv(h) in self.genuine:
+            return "genuine"
+        if h in self.suffixes:
+            return "shared"
+        if h in self.never or short(h) in self.popular:
+            return "popular"
+        return None
+
+
+def read_source(name, text, gate, last=None):
+    """The websites of one public source that may go on the list. Raises BadList when the source looks broken.
+    last is how many websites this source gave the last published list."""
+    lines = list(lines_of(text))
+    hosts = {h for h in map(clean, lines) if h}
+    if not hosts or len(hosts) < MIN_SOURCE.get(name, 1):
+        raise BadList(f"source {name} has only {len(hosts)} websites")
+    valid = sum(1 for l in lines if clean(l)) / len(lines)
+    if valid < MIN_VALID:
+        raise BadList(f"source {name} is not a list of websites: only {valid:.0%} of its lines are")
+    keep, out = set(), {}
+    for h in hosts:
+        why = gate.why_not(h)
+        if why:
+            out.setdefault(why, []).append(h)
+        else:
+            keep.add(h)
+    print(f"source {name}: {len(hosts)} websites, kept {len(keep)}, removed",
+          {k: len(v) for k, v in sorted(out.items())})
+    genuine = sorted(out.get("genuine", []))
+    if genuine:
+        print("  genuine websites it named:", " ".join(genuine[:50]))
+    if len(genuine) > MAX_GENUINE:
+        raise BadList(f"source {name} names {len(genuine)} genuine test websites")
+    if len(out.get("popular", [])) > len(hosts) * MAX_POPULAR:
+        raise BadList(f"source {name} names {len(out['popular'])} popular websites")
+    if last and len(keep) < last * MIN_KEEP:
+        raise BadList(f"source {name} shrank from {last} to {len(keep)}")
+    if last and len(keep) > last * MAX_GROW:
+        raise BadList(f"source {name} grew from {last} to {len(keep)}")
+    return keep
+
+
+def check_final(hashes, old_count, gate):
+    """Last check on the exact fingerprints about to be signed, whatever source they came from."""
+    if not MIN_TOTAL <= len(hashes) <= MAX_TOTAL:
+        raise BadList(f"list size {len(hashes)} is outside {MIN_TOTAL}..{MAX_TOTAL}")
+    if old_count and len(hashes) < old_count * MIN_KEEP:
+        raise BadList(f"list shrank from {old_count} to {len(hashes)}")
+    bad = gate.genuine.intersection(hashes) | {fnv(h) for h in gate.allow}.intersection(hashes)
+    if bad:
+        raise BadList(f"{len(bad)} genuine websites would be called Dangerous")
 
 
 def pack(hashes):
@@ -199,48 +310,47 @@ def spy_list():
 
 
 def main():
-    never = {l.strip().lower() for l in open(os.path.join(HERE, "never-block.txt")) if l.strip()}
     allow = set()
     for h in lines_of(open(os.path.join(HERE, "own-allow.txt")).read()):
         h = clean(h)
         if h:
             allow.add(h)
-    block, counts = set(), {}
-
-    def add_all(name, text):
-        n = 0
-        for h in lines_of(text):
-            h = clean(h)
-            if h and h not in never and h not in allow:
-                block.add(h)
-                n += 1
-        counts[name] = n
-
-    add_all("own", open(os.path.join(HERE, "own-block.txt")).read())
-    for name, url, required, secret in SOURCES:
-        key = os.environ.get(secret, "").strip() if secret else None
-        if secret and not key:
-            print(f"source {name} skipped: no {secret} set")
-            continue
-        try:
-            add_all(name, (fetch_parts if url.endswith(".manifest.txt") else fetch)(url, key))
-        except Exception as e:  # one broken source must not stop the others
-            print(f"source {name} failed: {e}")
-            if required:
-                sys.exit(f"required source {name} failed, not publishing")
-
-    hashes = sorted({fnv(h) for h in block})
-    print("counts", counts, "total", len(hashes), "allow", len(allow))
-    if not MIN_TOTAL <= len(hashes) <= MAX_TOTAL:
-        sys.exit(f"list size {len(hashes)} is outside {MIN_TOTAL}..{MAX_TOTAL}, not publishing")
-    if len(allow) > MAX_ALLOW:
-        sys.exit("allow list too large, not publishing")
-
     old_block = read("block.bin")
     old_note = json.loads(read("feed.json")) if read("feed.json") else None
     old_hashes = unpack(old_block) if old_block else []
-    if old_block and len(hashes) < len(old_hashes) * MAX_SHRINK:
-        sys.exit(f"list shrank from {len(old_hashes)} to {len(hashes)}, not publishing")
+    last = (old_note or {}).get("sources", {})
+
+    try:
+        gate = Gate.load(allow)
+        # Our own list is reviewed by hand, so a genuine website in it is a mistake to fix, not to skip.
+        own = {h for h in map(clean, lines_of(open(os.path.join(HERE, "own-block.txt")).read())) if h}
+        wrong = sorted(h for h in own if gate.why_not(h) in ("allow", "genuine"))
+        if wrong:
+            raise BadList("own-block.txt names genuine websites: " + " ".join(wrong))
+        block = {h for h in own if h not in gate.never}
+        counts = {"own": len(block)}
+        for name, url, required, secret in SOURCES:
+            key = os.environ.get(secret, "").strip() if secret else None
+            if secret and not key:
+                print(f"source {name} skipped: no {secret} set")
+                continue
+            try:
+                text = (fetch_parts if url.endswith(".manifest.txt") else fetch)(url, key)
+                keep = read_source(name, text, gate, last.get(name))
+            except Exception as e:
+                if required:
+                    raise BadList(f"required source {name} failed: {e}")
+                print(f"source {name} failed: {e}")  # an optional source must not stop the others
+                continue
+            counts[name] = len(keep)
+            block |= keep
+        hashes = sorted({fnv(h) for h in block})
+        print("counts", counts, "total", len(hashes), "before", len(old_hashes), "allow", len(allow))
+        check_final(hashes, len(old_hashes), gate)
+    except BadList as e:
+        sys.exit(f"{e}, not publishing")
+    if len(allow) > MAX_ALLOW:
+        sys.exit("allow list too large, not publishing")
 
     data = pack(hashes)
     allow_data = pack(sorted({fnv(h) for h in allow}))

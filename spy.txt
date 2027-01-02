@@ -83,6 +83,7 @@ c 2fd8bef4081f126d4da655b40e9fc63f116dd857 Reptilicus
 c 317a9577a5b2d0930d06e0d8d7427e2f8fcad29d Spyone
 c 31a6ececd97cf39bc4126b8745cd94a7c30bf81c TheTruthSpy
 c 32570ad62b2df951a67251acb49e39e96b8a43ba BosSpy
+c 32bdb3c30fe522e8233d7062240250cd10f095a6 Stalkerware
 c 32f6e28dd3e2e61ed94446591e31f89aee3a9bd2 Spyone
 c 3397c095ead93b13cc5b9979d1f3b4faef1d194c AndroidPolice
 c 339b5c1746a1cdea945d51bbe967c1320ae73cc4 AndroidPolice
@@ -146,6 +147,7 @@ c 5407e1cc26f28d6024e0384693045aea2b24c5da AndroidPolice
 c 54e4d1acda9e3071d27aa7b6470e23f75bf1380b AndroidPolice
 c 554137dee63be07ce9687c5886244954277227f5 TrackMyPhones
 c 558765849658a3821fe4054ed2c1ff6e28b4b8a0 AndroidMonitor
+c 56b68386185872b233c454729f3464551d3f9b82 Hoverwatch
 c 56bd8eb8a20904e4766d99f6d38d87466c44b114 RealtimeSpy
 c 56c8fa19250edba1a91a37f500da91fbc0657b1f SpyMug
 c 56ef5244378fb6b4ef82d2b9e99bf41f7b97d93a TheTruthSpy
@@ -225,6 +227,7 @@ c 79c395148c34f0826e04b37a6632a53a7977a1aa Spy24
 c 7a22eb86fd8d817ed7bfaa03e7a280a03af20779 XDSpy
 c 7a55c057800823f710bf32a7d9865b300777e2d5 AndroidPolice
 c 7afd651f96c7c938351396a53895c3c0704f6b96 HelloSpy
+c 7cee1aff4d194a7e0585e1554ae392c19227e77b ClevGuard
 c 7d0f4308b87223aeeffa65060f0f752e84d363be AndroidPolice
 c 7d9edde23b4d3d7ac459b06ecebe8ea1350d4f8f AndroidPolice
 c 7ded7756c3dbe351a23be061e989273888414fe6 AndroidPolice
@@ -358,6 +361,7 @@ c bc693b48b7ec988e275cf9e1cdaa1447a31717d9 Cerberus
 c bca2bcb87f6e28fb403ced643311b135ca0dc0a2 AiSpyer
 c bd3986483d9b962b029d65bf34bf4b7c568ff204 AndroidPolice
 c bef28cc19adfbeadc95137a2bd5035b6046666e9 AndroidPolice
+c bfb0c1872c08770ff24c0f982de5bc535dd75585 ClevGuard
 c bfc4c15e35e3506095b42e2b428e4016b1ffa1ab iMonitorSpy
 c bff94895a64aeb38b5278bc41b1db242cd82da62 TheWiSpy
 c c1d83f5ffe3ec319ff103ec7346cddf218b5634d iKeyMonitor
@@ -566,6 +570,7 @@ p com.android.core.mngz Snoopza
 p com.android.core.mnt Hoverwatch
 p com.android.core.mnta Hoverwatch
 p com.android.core.mntah Hoverwatch
+p com.android.core.mntay Hoverwatch
 p com.android.core.mntb Hoverwatch
 p com.android.core.mntd Hoverwatch
 p com.android.core.mnte Hoverwatch
